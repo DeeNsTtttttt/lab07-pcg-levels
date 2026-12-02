@@ -4,7 +4,7 @@ from collections import deque
 
 import numpy as np
 
-from . import FLOOR, START, WALL
+from . import EXIT, FLOOR, START, WALL
 
 
 def walkable(grid: np.ndarray) -> np.ndarray:
