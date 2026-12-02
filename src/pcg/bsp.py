@@ -1,4 +1,4 @@
-"""BSP-генератор: рекурсивное деление, комнаты в листьях, коридоры между соседями."""
+"""BSP rooms connected by L-shaped corridors."""
 
 import random
 from dataclasses import dataclass
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import FLOOR, WALL
+from .validator import place_markers
 
 
 @dataclass
@@ -16,58 +17,75 @@ class Leaf:
     h: int
     left: "Leaf | None" = None
     right: "Leaf | None" = None
-    room: tuple | None = None
+    room: tuple[int, int] | None = None
 
     def split(self, rng: random.Random, min_size: int) -> bool:
-        if self.left or self.right:
+        can_h = self.h >= 2 * min_size
+        can_v = self.w >= 2 * min_size
+        if not can_h and not can_v:
             return False
-        horizontal = rng.random() < 0.5 if abs(self.w - self.h) < 4 else self.w < self.h
-        limit = (self.h if horizontal else self.w) - min_size
-        if limit < min_size:
-            return False
-        cut = rng.randint(min_size, limit)
+        horizontal = (rng.random() < 0.5 if can_h and can_v else can_h)
+        span = self.h if horizontal else self.w
+        cut = rng.randint(min_size, span - min_size)
         if horizontal:
-            self.left, self.right = Leaf(self.x, self.y, self.w, cut), Leaf(self.x, self.y + cut, self.w, self.h - cut)
+            self.left = Leaf(self.x, self.y, self.w, cut)
+            self.right = Leaf(self.x, self.y + cut, self.w, self.h - cut)
         else:
-            self.left, self.right = Leaf(self.x, self.y, cut, self.h), Leaf(self.x + cut, self.y, self.w - cut, self.h)
+            self.left = Leaf(self.x, self.y, cut, self.h)
+            self.right = Leaf(self.x + cut, self.y, self.w - cut, self.h)
         return True
 
 
-def generate(width=64, height=48, seed=0, min_leaf=10, depth=5) -> np.ndarray:
+def generate(width: int = 64, height: int = 48, seed: int = 0,
+             min_leaf: int = 10, depth: int = 5) -> np.ndarray:
+    """Generate a seeded dungeon. ``min_leaf`` is the minimum split size."""
+    if width < 2 * min_leaf or height < 2 * min_leaf or min_leaf < 6 or depth < 1:
+        raise ValueError("need width/height >= 2*min_leaf, min_leaf >= 6 and depth >= 1")
     rng = random.Random(seed)
     grid = np.full((height, width), WALL, dtype=np.int8)
-    root = Leaf(0, 0, width, height)
+    root = Leaf(1, 1, width - 2, height - 2)
     leaves = [root]
     for _ in range(depth):
-        for leaf in list(leaves):
+        next_leaves = []
+        for leaf in leaves:
             if leaf.split(rng, min_leaf):
-                leaves.remove(leaf)
-                leaves += [leaf.left, leaf.right]
+                next_leaves.extend((leaf.left, leaf.right))
+            else:
+                next_leaves.append(leaf)
+        leaves = next_leaves
 
-    def carve_room(leaf: Leaf):
-        rw, rh = rng.randint(4, max(4, leaf.w - 2)), rng.randint(4, max(4, leaf.h - 2))
-        rx, ry = leaf.x + rng.randint(1, max(1, leaf.w - rw - 1)), leaf.y + rng.randint(1, max(1, leaf.h - rh - 1))
+    def carve(leaf: Leaf) -> tuple[int, int]:
+        rw = rng.randint(4, max(4, leaf.w - 2))
+        rh = rng.randint(4, max(4, leaf.h - 2))
+        rx = leaf.x + rng.randint(1, max(1, leaf.w - rw - 1))
+        ry = leaf.y + rng.randint(1, max(1, leaf.h - rh - 1))
         grid[ry:ry + rh, rx:rx + rw] = FLOOR
         leaf.room = (rx + rw // 2, ry + rh // 2)
+        return leaf.room
 
-    def connect(a: tuple, b: tuple):
-        (x1, y1), (x2, y2) = a, b
-        grid[y1, min(x1, x2):max(x1, x2) + 1] = FLOOR
-        grid[min(y1, y2):max(y1, y2) + 1, x2] = FLOOR
-
-    def center(leaf: Leaf) -> tuple:
-        if leaf.room:
+    def room_center(leaf: Leaf) -> tuple[int, int]:
+        if leaf.room is not None:
             return leaf.room
-        c = center(leaf.left) if leaf.left else center(leaf.right)
-        return c
+        child = leaf.left if leaf.left else leaf.right
+        return room_center(child)
 
-    def walk(leaf: Leaf):
-        if leaf.left and leaf.right:
-            walk(leaf.left)
-            walk(leaf.right)
-            connect(center(leaf.left), center(leaf.right))
+    def connect(a: tuple[int, int], b: tuple[int, int]) -> None:
+        x1, y1 = a
+        x2, y2 = b
+        if rng.random() < 0.5:
+            grid[y1, min(x1, x2):max(x1, x2) + 1] = FLOOR
+            grid[min(y1, y2):max(y1, y2) + 1, x2] = FLOOR
         else:
-            carve_room(leaf)
+            grid[min(y1, y2):max(y1, y2) + 1, x1] = FLOOR
+            grid[y2, min(x1, x2):max(x1, x2) + 1] = FLOOR
 
-    walk(root)
-    return grid
+    def build(leaf: Leaf) -> None:
+        if leaf.left is None or leaf.right is None:
+            carve(leaf)
+            return
+        build(leaf.left)
+        build(leaf.right)
+        connect(room_center(leaf.left), room_center(leaf.right))
+
+    build(root)
+    return place_markers(grid)

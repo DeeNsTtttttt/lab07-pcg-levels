@@ -1,1 +1,1 @@
-WALL, FLOOR = 1, 0
+WALL, FLOOR, START, EXIT = 1, 0, 2, 3

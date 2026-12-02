@@ -1,0 +1,2 @@
+﻿generator,n,playable_pct,floor_mean,floor_std,reachable_mean,path_mean,generation_ms_mean,generation_ms_std
+bsp,100,100.0,0.336595,0.037613,1.000000,104.37,0.173358,0.386783
